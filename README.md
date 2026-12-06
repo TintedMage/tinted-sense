@@ -2,20 +2,20 @@
 
 Tinted Sense controls Linuwu Sense features on supported Acer Predator and Nitro laptops through a Noctalia panel, a Control Center shortcut, and a background service for keyboard theme synchronization.
 
-![Tinted Sense Power and display panel](assets/1.png)
+![Tinted Sense Power and display panel](assets/power-display.png)
 
-![Tinted Sense Keyboard panel](assets/2.png)
+![Tinted Sense Keyboard panel](assets/keyboard-lighting.png)
 
 ## Plugin
 
-| Field | Value |
-| --- | --- |
-| ID | `tintedmage/tinted-sense` |
-| Version | `1.0.2` |
-| Noctalia plugin API | `43` |
-| Entries | Panel: `panel`; shortcut: `open-panel`; service: `theme-sync` |
-| Author | [TintedMage](https://github.com/TintedMage) |
-| License | GPL-3.0 |
+| Field               | Value                                                         |
+| ------------------- | ------------------------------------------------------------- |
+| ID                  | `tintedmage/tinted-sense`                                     |
+| Version             | `1.0.2`                                                       |
+| Noctalia plugin API | `43`                                                          |
+| Entries             | Panel: `panel`; shortcut: `open-panel`; service: `theme-sync` |
+| Author              | [TintedMage](https://github.com/TintedMage)                   |
+| License             | GPL-3.0                                                       |
 
 ## Usage
 
@@ -54,12 +54,12 @@ The service reads the `primary` palette color and updates keyboard lighting whil
 
 Open **Settings → Plugins** and select the gear beside **Tinted Sense**.
 
-| Setting | Type | Default | Description |
-| --- | --- | --- | --- |
-| GPU status command override | `string` | *(empty)* | Optional one-shot command that prints the GPU runtime status. When empty, the panel reads `power/runtime_status` for the configured PCIe address. Do not use a command that keeps running, such as `watch`. |
-| GPU PCIe address | `string` | `0000:01:00.0` | PCI address used to read runtime power status and look up the GPU name with `udevadm`. |
-| Prime-run command | `string` | `prime-run` | Command and optional arguments prepended to the application command. |
-| Show all power settings | `bool` | `false` | Show additional power controls, including battery calibration and USB charging when available. |
+| Setting                     | Type     | Default        | Description                                                                                                                                                                                                 |
+| --------------------------- | -------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GPU status command override | `string` | _(empty)_      | Optional one-shot command that prints the GPU runtime status. When empty, the panel reads `power/runtime_status` for the configured PCIe address. Do not use a command that keeps running, such as `watch`. |
+| GPU PCIe address            | `string` | `0000:01:00.0` | PCI address used to read runtime power status and look up the GPU name with `udevadm`.                                                                                                                      |
+| Prime-run command           | `string` | `prime-run`    | Command and optional arguments prepended to the application command.                                                                                                                                        |
+| Show all power settings     | `bool`   | `false`        | Show additional power controls, including battery calibration and USB charging when available.                                                                                                              |
 
 Commands are parsed as arguments without shell expansion. Quote arguments containing spaces.
 
@@ -87,12 +87,13 @@ The service is a singleton, so target it with `all`.
 - The plugin starts `cat` for the default GPU status read and `udevadm info` for GPU identification when available. It uses `sh` to write sysfs values, persist settings, and launch the app command; `mv` is used for the keyboard-profile file replacement. A configured GPU status override is run once per second while the panel is open. The app launcher defaults to `prime-run` and launches the user-provided application command.
 - The plugin makes no network requests. GPU runtime status, name detection, and Prime-run launching may be unavailable on some systems.
 
-The following summary can also be usefully adapted for the community PR description:
+## Code layout
 
-> **System access:** Reads available Linuwu Sense and platform-profile controls from sysfs; writes the user-selected fan, power, display, and keyboard values to the corresponding sysfs attributes as the Noctalia user. Reads GPU runtime status from sysfs by default. Persists theme-sync enablement, lightness, and keyboard profiles in Noctalia's plugin data directory; profile JSON is replaced atomically using a temporary file and rename.
->
-> **Processes:** Uses `sh` for sysfs writes, settings persistence, and detached app launching; `cat` for the default GPU runtime-status read; and `udevadm info` for GPU identification when available. The configured one-shot GPU status command runs once per second while the panel is open. App launching uses the configured launcher (default `prime-run`) and the user's app command.
->
-> **Network:** No network requests.
+- `panel.luau` is the panel entrypoint and owns hardware state and Noctalia callbacks.
+- `views/components.luau` contains reusable panel cards, controls, and status rows.
+- `views/power-tab.luau` and `views/keyboard-tab.luau` build the Power & Display and Keyboard tab layouts.
+- `lib/shared-utils.luau` contains utility functions shared by the panel and service, including keyboard sysfs parsing, color conversion, and persisted-profile validation.
+- `keyboard-theme-sync.luau` is the background service entrypoint for palette synchronization and keyboard preference persistence.
+- `shortcut.luau` is the Control Center shortcut entrypoint.
 
 For Noctalia's development and publishing conventions, see [Workflow & Publishing](https://docs.noctalia.dev/noctalia/plugins/development/workflow/), [Manifest & Settings](https://docs.noctalia.dev/noctalia/plugins/development/manifest/), and the [community plugin contribution guide](https://github.com/noctalia-dev/community-plugins#readme).

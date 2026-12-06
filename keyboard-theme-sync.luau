@@ -1,14 +1,17 @@
+--!nonstrict
 --!nolint FunctionUnused
 
--- Keeps keyboard lighting in sync with Noctalia's current primary palette color.
+-- The service persists keyboard preferences and applies Noctalia's primary palette color
+-- without needing the panel to be open.
+local SharedUtils = require("./lib/shared-utils.luau")
 local ENABLED_KEY = "theme_keyboard_sync:enabled"
 local LIGHTNESS_KEY = "theme_keyboard_sync:lightness"
 local COLOR_KEY = "theme_keyboard_sync:color"
 local KEYBOARD_SETTINGS_KEY = "theme_keyboard_sync:keyboard_settings"
-local KEYBOARD_ROOT = "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/four_zoned_kb"
-local EFFECT_PATH = KEYBOARD_ROOT .. "/four_zone_mode"
-local ZONES_PATH = KEYBOARD_ROOT .. "/per_zone_mode"
+local EFFECT_PATH = SharedUtils.EFFECT_PATH
+local ZONES_PATH = SharedUtils.ZONES_PATH
 
+-- These guards keep overlapping palette events, sysfs writes, and profile saves from racing.
 local enabled = false
 local lightness = 50
 local syncBusy = false
@@ -26,181 +29,25 @@ local function trim(value)
 	return (value or ""):match("^%s*(.-)%s*$")
 end
 
-local function splitCsv(value)
-	local parts = {}
-	for part in string.gmatch(value or "", "[^,]+") do
-		table.insert(parts, trim(part))
-	end
-	return parts
-end
-
-local function parseColor(color)
-	local hex = type(color) == "string" and color:match("^#?(%x%x%x%x%x%x)$")
-	if not hex then
-		return nil
-	end
-	return hex:upper(),
-		tonumber(hex:sub(1, 2), 16),
-		tonumber(hex:sub(3, 4), 16),
-		tonumber(hex:sub(5, 6), 16)
-end
-
-local function normalizeColor(color, targetLightness)
-	local hex, red, green, blue = parseColor(color)
-	if not hex then
-		return nil
-	end
-	if red == green and green == blue then
-		return hex, red, green, blue
-	end
-
-	local r, g, b = red / 255, green / 255, blue / 255
-	local maximum = math.max(r, g, b)
-	local minimum = math.min(r, g, b)
-	local delta = maximum - minimum
-	local hue
-	if maximum == r then
-		hue = ((g - b) / delta) % 6
-	elseif maximum == g then
-		hue = (b - r) / delta + 2
-	else
-		hue = (r - g) / delta + 4
-	end
-	hue = (hue * 60) % 360
-
-	local light = math.max(0, math.min(targetLightness, 100)) / 100
-	local chroma = 1 - math.abs(2 * light - 1)
-	local secondary = chroma * (1 - math.abs((hue / 60) % 2 - 1))
-	local sectorRed, sectorGreen, sectorBlue
-	if hue < 60 then
-		sectorRed, sectorGreen, sectorBlue = chroma, secondary, 0
-	elseif hue < 120 then
-		sectorRed, sectorGreen, sectorBlue = secondary, chroma, 0
-	elseif hue < 180 then
-		sectorRed, sectorGreen, sectorBlue = 0, chroma, secondary
-	elseif hue < 240 then
-		sectorRed, sectorGreen, sectorBlue = 0, secondary, chroma
-	elseif hue < 300 then
-		sectorRed, sectorGreen, sectorBlue = secondary, 0, chroma
-	else
-		sectorRed, sectorGreen, sectorBlue = chroma, 0, secondary
-	end
-	local offset = light - chroma / 2
-	red = math.floor((sectorRed + offset) * 255 + 0.5)
-	green = math.floor((sectorGreen + offset) * 255 + 0.5)
-	blue = math.floor((sectorBlue + offset) * 255 + 0.5)
-	return string.format("%02X%02X%02X", red, green, blue), red, green, blue
-end
-
-local function parseEffect(value)
-	local parts = splitCsv(value)
-	if #parts ~= 7 then
-		return nil
-	end
-	local values = {}
-	for index, part in ipairs(parts) do
-		values[index] = tonumber(part)
-	end
-	if not values[1] or values[1] < 0 or values[1] > 7
-		or not values[2] or values[2] < 0 or values[2] > 9
-		or not values[3] or values[3] < 0 or values[3] > 100
-		or not values[4] or (values[4] ~= 0 and values[4] ~= 1 and values[4] ~= 2)
-		or not values[5] or values[5] < 0 or values[5] > 255
-		or not values[6] or values[6] < 0 or values[6] > 255
-		or not values[7] or values[7] < 0 or values[7] > 255 then
-		return nil
-	end
-	return values
-end
-
-local function parseZones(value)
-	local parts = splitCsv(value)
-	local brightness = tonumber(parts[5])
-	if #parts ~= 5 or not brightness or brightness < 0 or brightness > 100 then
-		return nil
-	end
-	for index = 1, 4 do
-		if not parts[index]:match("^%x%x%x%x%x%x$") then
-			return nil
-		end
-		parts[index] = parts[index]:upper()
-	end
-	parts[5] = tostring(math.floor(brightness))
-	return parts
-end
-
 local function decodeKeyboardSettings(encoded)
 	if type(encoded) ~= "string" then
 		return nil
 	end
 	local decoded, err = noctalia.json.decode(encoded)
-	if type(decoded) ~= "table" or decoded.version ~= 1 then
+	if type(decoded) ~= "table" then
 		if err then
 			noctalia.log("Could not decode keyboard lighting preferences: " .. tostring(err))
 		end
 		return nil
 	end
-	local mode = tonumber(decoded.mode)
-	local static = decoded.static
-	if not mode or mode < 0 or mode > 7 or type(static) ~= "table" then
-		return nil
+	local settings = SharedUtils.decodeSettings(decoded)
+	if not settings then
+		noctalia.log("Ignoring invalid keyboard lighting preferences.")
 	end
-	local staticColor = type(static.color) == "string" and parseColor(static.color)
-	local brightness = tonumber(static.brightness)
-	if not staticColor or not brightness or brightness < 0 or brightness > 100
-		or type(static.separateZones) ~= "boolean" or type(static.zoneColors) ~= "table" then
-		return nil
-	end
-	local zoneColors = {}
-	for index = 1, 4 do
-		local color = type(static.zoneColors[index]) == "string" and parseColor(static.zoneColors[index])
-		if not color then
-			return nil
-		end
-		zoneColors[index] = color
-	end
-
-	local effects = {}
-	if type(decoded.effects) == "table" then
-		for effectMode = 1, 7 do
-			local profile = decoded.effects[tostring(effectMode)]
-			if type(profile) == "table" then
-				local color = type(profile.color) == "string" and parseColor(profile.color)
-				local speed = tonumber(profile.speed)
-				local effectBrightness = tonumber(profile.brightness)
-				local direction = tonumber(profile.direction)
-				if not color or not speed or speed < 0 or speed > 9
-					or not effectBrightness or effectBrightness < 0 or effectBrightness > 100
-					or not direction or (direction ~= 1 and direction ~= 2) then
-					return nil
-				end
-				effects[tostring(effectMode)] = {
-					color = "#" .. color,
-					speed = math.floor(speed + 0.5),
-					brightness = math.floor(effectBrightness + 0.5),
-					direction = math.floor(direction + 0.5),
-				}
-			end
-		end
-	end
-	if mode > 0 and not effects[tostring(mode)] then
-		return nil
-	end
-	local selectedZone = tonumber(decoded.selectedZone)
-	return {
-		version = 1,
-		mode = math.floor(mode + 0.5),
-		selectedZone = selectedZone and math.floor(math.max(1, math.min(selectedZone, 4)) + 0.5) or 1,
-		static = {
-			color = "#" .. staticColor,
-			brightness = math.floor(brightness + 0.5),
-			separateZones = static.separateZones,
-			zoneColors = zoneColors,
-		},
-		effects = effects,
-	}
+	return settings
 end
 
+-- Store the enabled flag as a small scalar preference through Noctalia's file API.
 local function persistEnabled()
 	if not dataPath then
 		return
@@ -211,6 +58,8 @@ local function persistEnabled()
 	end
 end
 
+-- Replace profile JSON with a temporary file and rename, so interruption cannot leave a
+-- partial file. Rapid changes are coalesced to the newest snapshot.
 local function persistKeyboardSettings(encoded)
 	if not keyboardSettingsPath then
 		return
@@ -220,6 +69,7 @@ local function persistKeyboardSettings(encoded)
 		return
 	end
 	keyboardSettingsSaveBusy = true
+	-- Keep only the newest pending snapshot while a save is in flight.
 	local function saveLatest()
 		local latest = keyboardSettingsSavePending
 		keyboardSettingsSavePending = nil
@@ -258,6 +108,7 @@ local function persistLightness()
 	end
 end
 
+-- Write the driver's lighting attributes one at a time; a failed write does not block the rest.
 local function writeSequence(updates, index, succeeded, onComplete)
 	local update = updates[index]
 	if not update then
@@ -284,6 +135,8 @@ local function writeSequence(updates, index, succeeded, onComplete)
 	end
 end
 
+-- Palette notifications may arrive while sysfs writes are in progress. Finish the current
+-- batch, then run one more sync with the latest palette instead of overlapping writes.
 local function finishSync()
 	syncBusy = false
 	if enabled and syncAgain then
@@ -293,6 +146,7 @@ local function finishSync()
 end
 
 local function writeThemeUpdates(updates, color)
+	-- Publish the color only when every requested sysfs write succeeded.
 	writeSequence(updates, 1, true, function(allSucceeded)
 		if allSucceeded then
 			noctalia.state.set(COLOR_KEY, color)
@@ -302,16 +156,19 @@ local function writeThemeUpdates(updates, color)
 end
 
 local function buildAndWriteUpdates(themeColor, targetLightness, effectText, zonesText)
-	local hex, red, green, blue = normalizeColor(themeColor, targetLightness)
+	local hex, red, green, blue = SharedUtils.normalizeColor(themeColor, targetLightness)
 	if not hex then
 		noctalia.log("No valid primary color is available from the active Noctalia palette.")
 		finishSync()
 		return
 	end
 
-	local effect = parseEffect(effectText)
-	local zones = parseZones(zonesText)
+	-- Preserve the selected effect and its settings; theme sync replaces only its RGB values.
+	local effect = SharedUtils.parseEffect(effectText)
+	local zones = SharedUtils.parseZones(zonesText)
 	local updates = {}
+	-- Animated modes keep their mode and settings; static mode also updates zone colors
+	-- when the driver exposes that attribute.
 	if effect then
 		effect[5], effect[6], effect[7] = red, green, blue
 		local effectValues = {}
@@ -343,9 +200,10 @@ local function applySavedKeyboardSettings(settings, onComplete)
 		return
 	end
 
+	-- Apply only settings supported by the current driver's readable attributes.
 	local function buildUpdates(effectText, zonesText)
-		local currentEffect = parseEffect(effectText)
-		local currentZones = parseZones(zonesText)
+		local currentEffect = SharedUtils.parseEffect(effectText)
+		local currentZones = SharedUtils.parseZones(zonesText)
 		local updates = {}
 		if currentEffect then
 			local mode = settings.mode
@@ -354,14 +212,14 @@ local function applySavedKeyboardSettings(settings, onComplete)
 				local hex = settings.static.separateZones
 						and settings.static.zoneColors[1]
 					or settings.static.color:sub(2)
-				local _, red, green, blue = parseColor(hex)
+				local _, red, green, blue = SharedUtils.parseColor(hex)
 				color = { red, green, blue }
 				speed = currentEffect[2]
 				brightness = settings.static.brightness
 				direction = currentEffect[4] == 1 and 1 or 2
 			else
 				local profile = settings.effects[tostring(mode)]
-				local _, red, green, blue = parseColor(profile.color)
+				local _, red, green, blue = SharedUtils.parseColor(profile.color)
 				color = { red, green, blue }
 				speed = profile.speed
 				brightness = profile.brightness
@@ -403,6 +261,7 @@ local function applySavedKeyboardSettings(settings, onComplete)
 		end)
 	end
 
+	-- Read each attribute independently because some driver versions expose only one.
 	local accepted = noctalia.readFileAsync(EFFECT_PATH, function(effectText)
 		local acceptedZones = noctalia.readFileAsync(ZONES_PATH, function(zonesText)
 			buildUpdates(effectText, zonesText)
@@ -430,6 +289,7 @@ syncThemeColor = function()
 		return
 	end
 	syncBusy = true
+	-- Read the palette once per batch so both supported attributes use the same color.
 	local sourceColor = noctalia.getColor("primary")
 	if not sourceColor then
 		noctalia.log("Could not read the primary color from the active Noctalia palette.")
@@ -456,6 +316,8 @@ syncThemeColor = function()
 	end
 end
 
+-- Load durable preferences before publishing shared state. The panel subscribes to this
+-- state and can then display the saved values even if it opens before the next palette event.
 local dataDir, dataDirError = noctalia.pluginDataDir()
 if dataDir then
 	dataPath = dataDir .. "/keyboard-theme-sync-enabled"
@@ -482,6 +344,7 @@ if keyboardSettingsJson then
 	noctalia.state.set(KEYBOARD_SETTINGS_KEY, keyboardSettingsJson)
 end
 
+-- State watches are the bridge between panel controls, Noctalia's palette hook, and disk.
 noctalia.state.watch(ENABLED_KEY, function(value)
 	if type(value) ~= "boolean" or value == enabled then
 		return
@@ -525,6 +388,8 @@ noctalia.state.watch(KEYBOARD_SETTINGS_KEY, function(value)
 	persistKeyboardSettings(value)
 end)
 
+-- Restore the saved lighting first; when sync is enabled, the active theme color is applied
+-- after that write completes so startup does not briefly leave the keyboard at an old color.
 if keyboardSettings then
 	applySavedKeyboardSettings(keyboardSettings, function()
 		if enabled then
@@ -535,7 +400,7 @@ elseif enabled then
 	syncThemeColor()
 end
 
--- Noctalia resolves this global callback by entry convention.
+-- Noctalia resolves this global callback by entry convention; the README hook sends "sync".
 function onIpc(event)
 	if event == "sync" then
 		syncThemeColor()

@@ -1,4 +1,5 @@
 --!nonstrict
+-- This separate entrypoint opens the panel from the Control Center shortcut.
 
 shortcut.setLabel("Tinted Sense")
 shortcut.setIcon("device-laptop")

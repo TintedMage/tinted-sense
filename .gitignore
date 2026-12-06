@@ -9,3 +9,6 @@ Thumbs.db
 # Generated Lua bytecode and logs
 *.luac
 *.log
+
+# Local Noctalia API definitions; refresh from official-plugins when needed
+.vscode/noctalia.d.luau
