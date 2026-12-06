@@ -2,10 +2,7 @@
 
 Tinted Sense controls Linuwu Sense features on supported Acer Predator and Nitro laptops through a Noctalia panel, a Control Center shortcut, and a background service for keyboard theme synchronization.
 
-<p align="center">
-	<img src="assets/power-display.png" width="49%" />
-	<img src="assets/keyboard-lighting.png" width="49%" />
-</p>
+![Power & display](view.png)
 
 ## Plugin
 
