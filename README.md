@@ -12,7 +12,7 @@ Tinted Sense controls Linuwu Sense features on supported Acer Predator and Nitro
 | Field               | Value                                                         |
 | ------------------- | ------------------------------------------------------------- |
 | ID                  | `tintedmage/tinted-sense`                                     |
-| Version             | `1.0.2`                                                       |
+| Version             | `1.0.0`                                                       |
 | Noctalia plugin API | `43`                                                          |
 | Entries             | Panel: `panel`; shortcut: `open-panel`; service: `theme-sync` |
 | Author              | [TintedMage](https://github.com/TintedMage)                   |
