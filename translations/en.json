@@ -6,5 +6,5 @@
   "settings.prime_run_command.label": "Prime-run command",
   "settings.prime_run_command.description": "Command and optional arguments used to launch apps on the GPU, for example prime-run.",
   "settings.show_all_settings.label": "Show all power settings",
-  "settings.show_all_settings.description": "Show additional power controls such as battery calibration, USB charging, and turbo/OSD status in the panel."
+  "settings.show_all_settings.description": "Show additional power controls such as battery calibration and USB charging in the panel."
 }

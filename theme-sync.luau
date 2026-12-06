@@ -1,3 +1,5 @@
+--!nolint FunctionUnused
+
 -- Keeps keyboard lighting in sync with Noctalia's current primary palette color.
 local ENABLED_KEY = "theme_keyboard_sync:enabled"
 local LIGHTNESS_KEY = "theme_keyboard_sync:lightness"
@@ -113,7 +115,8 @@ end
 
 local function parseZones(value)
 	local parts = splitCsv(value)
-	if #parts ~= 5 or not tonumber(parts[5]) or tonumber(parts[5]) < 0 or tonumber(parts[5]) > 100 then
+	local brightness = tonumber(parts[5])
+	if #parts ~= 5 or not brightness or brightness < 0 or brightness > 100 then
 		return nil
 	end
 	for index = 1, 4 do
@@ -122,7 +125,7 @@ local function parseZones(value)
 		end
 		parts[index] = parts[index]:upper()
 	end
-	parts[5] = tostring(math.floor(tonumber(parts[5])))
+	parts[5] = tostring(math.floor(brightness))
 	return parts
 end
 
@@ -460,7 +463,8 @@ if dataDir then
 	keyboardSettingsPath = dataDir .. "/keyboard-lighting-settings.json"
 	local savedState = noctalia.readFile(dataPath)
 	enabled = trim(savedState) == "true"
-	local savedLightness = tonumber(trim(noctalia.readFile(lightnessPath)))
+	local savedLightnessText = noctalia.readFile(lightnessPath)
+	local savedLightness = tonumber(trim(savedLightnessText))
 	if savedLightness then
 		lightness = math.floor(math.max(0, math.min(savedLightness, 100)) + 0.5)
 	end
@@ -531,6 +535,7 @@ elseif enabled then
 	syncThemeColor()
 end
 
+-- Noctalia resolves this global callback by entry convention.
 function onIpc(event)
 	if event == "sync" then
 		syncThemeColor()

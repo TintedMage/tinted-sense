@@ -1,4 +1,5 @@
 --!nonstrict
+--!nolint FunctionUnused
 
 -- Panel flow: probe optional sysfs controls, render the selected tab from local state,
 -- then persist changes through the serialized async writer below.
@@ -10,7 +11,6 @@ local MODULE_ROOTS = {
 }
 local ACER_WMI_ROOT = "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi"
 local KEYBOARD_ROOT = ACER_WMI_ROOT .. "/four_zoned_kb"
-local TURBO_STATE_PATH = ACER_WMI_ROOT .. "/turbo_sense/turbo_state"
 local DEFAULT_GPU_PCI_ADDRESS = "0000:01:00.0"
 local LEGACY_GPU_STATUS_COMMAND = "cat /sys/bus/pci/devices/0000:01:00.0/power/runtime_status"
 local DEFAULT_PRIME_RUN_COMMAND = "prime-run"
@@ -37,9 +37,9 @@ local EFFECT_NAMES = { "Static", "Breathing", "Neon", "Wave", "Shifting", "Zoom"
 local DIRECTIONS = { "Left to right", "Right to left" }
 local ZONE_NAMES = { "Zone 1", "Zone 2", "Zone 3", "Zone 4" }
 
-local paths = {}
-local boolValues = {}
-local boolAvailable = {}
+local paths: { [string]: string } = {}
+local boolValues: { [string]: boolean } = {}
+local boolAvailable: { [string]: boolean } = {}
 local profileChoices = {}
 local profileIndex = 0
 local profileAvailable = false
@@ -60,7 +60,6 @@ local calibrationRunning = false
 local calibrationAvailable = false
 local usbLimit = 0
 local usbAvailable = false
-local turboState = nil
 local zoneColors = { "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF" }
 local zoneBrightness = 100
 local zoneAvailable = false
@@ -74,11 +73,7 @@ local effectSpeed = 1
 local effectBrightness = 100
 local effectDirection = 2
 local effectAvailable = false
-local osdServiceState = "Not checked"
-local osdServiceBusy = false
 local loadGeneration = 0
-local turboReadPending = false
-local controlsLoaded = false
 local panelOpen = false
 local status = "Looking for Linuwu Sense controls..."
 local statusIsError = false
@@ -98,6 +93,7 @@ local primeRunBusy = false
 local writeQueue = {}
 local writeBusy = false
 local render
+local applyKeyboardLighting
 local processWriteQueue
 local updateGpuRuntimeStatus
 local updateGpuName
@@ -346,8 +342,9 @@ local function restoreKeyboardSettings(encoded)
 		if type(static.color) == "string" and hexToRgb(static.color) then
 			staticColor = static.color
 		end
-		if tonumber(static.brightness) then
-			staticBrightness = clamp(math.floor(tonumber(static.brightness) + 0.5), 0, 100)
+		local savedBrightness = tonumber(static.brightness)
+		if savedBrightness then
+			staticBrightness = clamp(math.floor(savedBrightness + 0.5), 0, 100)
 			zoneBrightness = staticBrightness
 		end
 		separateZoneColors = static.separateZones == true
@@ -360,8 +357,9 @@ local function restoreKeyboardSettings(encoded)
 			end
 		end
 	end
-	if tonumber(decoded.selectedZone) then
-		selectedZone = clamp(math.floor(tonumber(decoded.selectedZone) + 0.5), 1, 4)
+	local savedSelectedZone = tonumber(decoded.selectedZone)
+	if savedSelectedZone then
+		selectedZone = clamp(math.floor(savedSelectedZone + 0.5), 1, 4)
 	end
 
 	keyboardEffectProfiles = {}
@@ -511,23 +509,23 @@ local function applyControls(results)
 	local zoneValue = results.per_zone_mode
 	if zoneValue then
 		local parts = splitCsv(zoneValue)
+		local brightness = tonumber(parts[5])
 		local valid = #parts == 5
-			and parts[5] ~= nil
-			and tonumber(parts[5]) ~= nil
-			and tonumber(parts[5]) >= 0
-			and tonumber(parts[5]) <= 100
+			and brightness ~= nil
+			and brightness >= 0
+			and brightness <= 100
 		for index = 1, 4 do
 			if not parts[index] or not parts[index]:match("^%x%x%x%x%x%x$") then
 				valid = false
 			end
 		end
-		if valid then
+		if valid and brightness ~= nil then
 			paths.per_zone_mode = KEYBOARD_ROOT .. "/per_zone_mode"
 			for index = 1, 4 do
 				local color = parts[index]
 				zoneColors[index] = "#" .. color:upper()
 			end
-			zoneBrightness = math.floor(tonumber(parts[5]))
+			zoneBrightness = math.floor(brightness)
 			zoneAvailable = true
 			detectedCount = detectedCount + 1
 		end
@@ -580,17 +578,6 @@ local function applyControls(results)
 		end
 	end
 
-	local turboValue = results.turbo_state
-	if turboValue == "0" then
-		turboState = false
-	elseif turboValue == "1" then
-		turboState = true
-	else
-		turboState = nil
-	end
-	if turboState ~= nil then
-		detectedCount = detectedCount + 1
-	end
 	if zoneAvailable then
 		staticColor = zoneColors[1]
 		staticBrightness = zoneBrightness
@@ -642,11 +629,9 @@ local function loadControls()
 	end
 	addRequest("per_zone_mode", KEYBOARD_ROOT .. "/per_zone_mode")
 	addRequest("four_zone_mode", KEYBOARD_ROOT .. "/four_zone_mode")
-	addRequest("turbo_state", TURBO_STATE_PATH)
 
 	paths = {}
 	detectedCount = 0
-	controlsLoaded = false
 	profileAvailable = false
 	fanAvailable = false
 	calibrationAvailable = false
@@ -668,7 +653,6 @@ local function loadControls()
 		local request = requests[index]
 		if not request then
 			applyControls(results)
-			controlsLoaded = true
 			if panelOpen then
 				render()
 			end
@@ -725,13 +709,6 @@ local function card(title, subtitle, glyph, children, flexGrow)
 		border = "outline_variant/0.35",
 		borderWidth = 1,
 	}, content)
-end
-
-local function unavailable(text)
-	return ui.row({ gap = 8, align = "center" }, {
-		ui.glyph({ name = "info-circle", size = 15, color = "on_surface_variant" }),
-		ui.label({ text = text, color = "on_surface_variant", flexGrow = 1, maxLines = 3 }),
-	})
 end
 
 local function renderStatus()
@@ -1165,39 +1142,6 @@ render = function()
 			table.insert(sections, ui.row({ gap = 12, align = "stretch", minWidth = 0 }, secondary))
 		end
 
-		if turboState ~= nil then
-			local turboLabel = turboState and "Turbo fan mode" or "Automatic fan mode"
-			local turboColor = turboState and "tertiary" or "on_surface"
-			table.insert(
-				sections,
-				card("Turbo & OSD", "Turbo state is controlled by the laptop hotkey", "wind", {
-					ui.row({ gap = 10, align = "center" }, {
-						ui.glyph({ name = turboState and "rocket" or "wind", size = 19, color = turboColor }),
-						ui.label({ text = turboLabel, color = turboColor, fontWeight = "semibold", flexGrow = 1 }),
-						ui.label({ text = "Read-only", fontSize = 11, color = "on_surface_variant" }),
-					}),
-					ui.row({ gap = 10, align = "center" }, {
-						ui.column({ gap = 3, flexGrow = 1 }, {
-							ui.label({ text = "Turbo OSD service", color = "on_surface", fontWeight = "medium" }),
-							ui.label({ text = osdServiceState, color = "on_surface_variant", fontSize = 12 }),
-						}),
-						ui.button({
-							text = osdServiceBusy and "Working..."
-								or (osdServiceState == "Active" and "Stop" or "Start"),
-							enabled = not osdServiceBusy,
-							variant = osdServiceState == "Active" and "destructive" or "secondary",
-							onClick = "onToggleOsdClicked",
-						}),
-						ui.button({
-							glyph = "refresh",
-							tooltip = "Check OSD service",
-							variant = "ghost",
-							onClick = "onRefreshOsdClicked",
-						}),
-					}),
-				})
-			)
-		end
 	end
 
 	local headerActions = {}
@@ -1252,32 +1196,6 @@ render = function()
 	end
 	table.insert(panelChildren, ui.scroll({ flexGrow = 1, minHeight = 0, gap = 14, align = "stretch" }, sections))
 	panel.render(ui.column({ flexGrow = 1, minHeight = 0, gap = 18, align = "stretch" }, panelChildren))
-end
-
-local function updateTurboState()
-	if not controlsLoaded or turboReadPending then
-		return
-	end
-	turboReadPending = true
-	local accepted = noctalia.readFileAsync(TURBO_STATE_PATH, function(contents, _err)
-		turboReadPending = false
-		local nextState = nil
-		local value = contents and trim(contents) or nil
-		if value == "0" then
-			nextState = false
-		elseif value == "1" then
-			nextState = true
-		end
-		if nextState ~= turboState then
-			turboState = nextState
-			if panelOpen then
-				render()
-			end
-		end
-	end)
-	if not accepted then
-		turboReadPending = false
-	end
 end
 
 -- Run one status command per update tick; polling here avoids a long-lived `watch` process.
@@ -1404,39 +1322,6 @@ updateGpuName = function()
 	end
 end
 
-local function refreshOsdServiceState()
-	if not noctalia.commandExists("systemctl") then
-		osdServiceState = "systemctl is unavailable"
-		render()
-		return
-	end
-	osdServiceState = "Checking service..."
-	render()
-	local accepted = noctalia.runAsync(
-		{ "systemctl", "--user", "is-active", "linuwu-turbo-osd.service" },
-		function(result)
-			if result.exitCode == 0 then
-				osdServiceState = "Active"
-			elseif trim(result.stdout) == "inactive" then
-				osdServiceState = "Inactive"
-			else
-				local detail = trim(result.stderr)
-				osdServiceState = detail ~= "" and ("Unavailable: " .. detail) or "Inactive or unit not installed"
-			end
-			if panelOpen then
-				render()
-			end
-		end,
-		5000
-	)
-	if not accepted then
-		osdServiceState = "Could not check the user service"
-		if panelOpen then
-			render()
-		end
-	end
-end
-
 -- Lifecycle entry points and named UI handlers must remain global for Noctalia to resolve them.
 function onOpen(_context)
 	panelOpen = true
@@ -1452,7 +1337,6 @@ function onOpen(_context)
 	panel.setWantsSecondTicks(true)
 	updateGpuName()
 	updateGpuRuntimeStatus()
-	refreshOsdServiceState()
 end
 
 function onClose()
@@ -1461,7 +1345,6 @@ function onClose()
 end
 
 function update()
-	updateTurboState()
 	updateGpuRuntimeStatus()
 end
 
@@ -1549,7 +1432,6 @@ function onRefreshClicked()
 	loadControls()
 	updateGpuName()
 	updateGpuRuntimeStatus()
-	refreshOsdServiceState()
 end
 
 function onCloseClicked()
@@ -1564,48 +1446,6 @@ end
 function onKeyboardTabClicked()
 	activeTab = "keyboard"
 	render()
-end
-
-function onRefreshOsdClicked()
-	refreshOsdServiceState()
-end
-
-function onToggleOsdClicked()
-	if osdServiceBusy then
-		return
-	end
-	if not noctalia.commandExists("systemctl") then
-		osdServiceState = "systemctl is unavailable"
-		setStatus(osdServiceState, true)
-		render()
-		return
-	end
-	local action = osdServiceState == "Active" and "stop" or "start"
-	osdServiceBusy = true
-	osdServiceState = action == "start" and "Starting..." or "Stopping..."
-	render()
-	local accepted = noctalia.runAsync({ "systemctl", "--user", action, "linuwu-turbo-osd.service" }, function(result)
-		osdServiceBusy = false
-		if result.exitCode ~= 0 then
-			local detail = trim(result.stderr)
-			osdServiceState = detail ~= "" and ("Couldn't " .. action .. " service: " .. detail)
-				or ("Couldn't " .. action .. " service.")
-			setStatus(osdServiceState, true)
-			if panelOpen then
-				render()
-			end
-			return
-		end
-		refreshOsdServiceState()
-	end, 10000)
-	if not accepted then
-		osdServiceBusy = false
-		osdServiceState = "Could not run systemctl"
-		setStatus(osdServiceState, true)
-		if panelOpen then
-			render()
-		end
-	end
 end
 
 function onProfileSelected(index)
@@ -1761,7 +1601,7 @@ function onUsbLimitSelected(index)
 end
 
 -- Static mode can update both keyboard attributes; animated modes only use four_zone_mode.
-local function applyKeyboardLighting()
+applyKeyboardLighting = function()
 	local isStatic = effectMode == 0
 	local colors = {}
 	local syncedColor = themeKeyboardSyncEnabled and themeKeyboardColor or nil
@@ -1833,8 +1673,8 @@ local function applyKeyboardLighting()
 			end
 		end
 	end
-	for _, update in ipairs(updates) do
-		writeAttribute(update.path, update.value, "Keyboard lighting", finishWrite, finishWrite)
+	for _, keyboardUpdate in ipairs(updates) do
+		writeAttribute(keyboardUpdate.path, keyboardUpdate.value, "Keyboard lighting", finishWrite, finishWrite)
 	end
 end
 

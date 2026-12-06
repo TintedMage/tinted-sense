@@ -1,13 +1,13 @@
 id = "tintedmage/tinted-sense"
 name = "Tinted Sense"
-version = "1.0.0"
+version = "1.0.2"
 plugin_api = 43
 author = "TintedMage"
 license = "GPL-3.0"
-dependencies = []
-tags = ["hardware", "system", "linuwu-sense"]
+dependencies = ["cat", "mv", "prime-run", "sh", "udevadm"]
+tags = ["hardware", "system", "panel", "shortcut", "service", "theming"]
 icon = "device-laptop"
-description = "A Noctalia control panel for Linuwu Sense features on Acer Predator and Nitro laptops."
+description = "Control Linuwu Sense features on supported Acer Predator and Nitro laptops."
 
 [[setting]]
 key = "gpu_status_command"

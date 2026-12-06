@@ -1,84 +1,56 @@
 # Tinted Sense
 
-Tinted Sense is a Noctalia Shell plugin for controlling Linuwu Sense features on supported Acer Predator and Nitro laptops. It provides a control-center shortcut, a panel for power and keyboard controls, and a background service for syncing keyboard lighting with Noctalia's wallpaper-derived theme.
+Tinted Sense controls Linuwu Sense features on supported Acer Predator and Nitro laptops through a Noctalia panel, a Control Center shortcut, and a background service for keyboard theme synchronization.
 
-<p align="center">
-  <img src="assets/1.png" width="49%" alt="Tinted Sense Power and display panel">
-  <img src="assets/2.png" width="49%" alt="Tinted Sense Keyboard panel">
-</p>
+![Tinted Sense Power and display panel](assets/1.png)
 
-## Plugin details
+![Tinted Sense Keyboard panel](assets/2.png)
+
+## Plugin
 
 | Field | Value |
 | --- | --- |
-| Author | [TintedMage](https://github.com/TintedMage) |
-| Plugin ID | `tintedmage/tinted-sense` |
-| Plugin API | `43` |
+| ID | `tintedmage/tinted-sense` |
+| Version | `1.0.2` |
+| Noctalia plugin API | `43` |
 | Entries | Panel: `panel`; shortcut: `open-panel`; service: `theme-sync` |
+| Author | [TintedMage](https://github.com/TintedMage) |
 | License | GPL-3.0 |
 
-## Requirements
+## Usage
 
-- Noctalia Shell with support for plugin API 43.
-- The [Linuwu Sense kernel module](https://github.com/0x7375646F/Linuwu-Sense) installed and loaded.
-- An Acer Predator or Nitro model that exposes the relevant driver controls. Hardware support varies by model.
-- The Noctalia user has permission to read and write the corresponding sysfs attributes.
-- `prime-run`, or a compatible command configured in plugin settings, to launch applications on the GPU.
-
-Tinted Sense does not install the kernel module, elevate privileges, or change system permissions. Install and configure Linuwu Sense separately.
-
-## Installation
-
-For a local installation, place this plugin directory under `~/.local/share/noctalia/plugins/` and enable **Tinted Sense** in **Settings → Plugins**. Noctalia also supports adding local plugin directories or Git repositories as plugin sources; see the [Noctalia plugin guide](https://docs.noctalia.dev/noctalia/plugins/).
-
-Enable the plugin from the command line:
-
-```sh
-noctalia msg plugins enable tintedmage/tinted-sense
-```
-
-Add the **Tinted Sense** shortcut from **Settings → Control Center → Shortcuts** to open the panel. You can also toggle it from a terminal:
+Install and enable **Tinted Sense** in **Settings → Plugins**. Add the **Tinted Sense** shortcut from **Settings → Control Center → Shortcuts**, or open the panel directly:
 
 ```sh
 noctalia msg panel-toggle tintedmage/tinted-sense:panel
 ```
 
-Controls are detected from the running driver's sysfs files. Controls not exposed by the laptop or module are omitted.
+The panel has **Power & display** and **Keyboard** tabs. Controls are detected from the driver's sysfs files, so controls not provided by a laptop or module version are omitted. More power controls can be shown by enabling **Show all power settings** in the plugin settings.
 
-## Features
+On the **Power & display** tab, select an available platform profile, adjust supported CPU and GPU fans, toggle available power/display features, view GPU status, or launch an application using the configured Prime-run command.
 
-### Power & display
+On the **Keyboard** tab, select static or animated lighting, choose colors and brightness, configure separate static zone colors when available, and set the backlight timeout. Settings are retained per lighting mode and restored by the service at startup.
 
-- Select an available system platform profile.
-- Adjust CPU and GPU fan speeds when supported (`0` selects automatic control).
-- Toggle the battery charge limiter, boot animation sound, and LCD override when supported.
-- View GPU runtime status and launch an application with the configured Prime-run command.
-- Optionally show advanced controls for battery calibration, USB charging, and turbo/OSD status.
-
-Keep the laptop connected to AC power throughout battery calibration. Turbo and OSD controls only appear on models that expose the corresponding interface.
-
-### Keyboard
-
-- Set keyboard lighting to a static color or an available animated effect.
-- In static mode, use one color for all zones or configure four zones independently.
-- Tune brightness and, for animated effects, the available speed and direction settings. Preferences are retained per effect mode, and the selected mode and settings are restored by the background service at startup.
-- Toggle the keyboard backlight timeout.
-- Sync keyboard lighting with Noctalia's `primary` palette color. While sync is enabled, the color picker is disabled to prevent conflicting manual edits.
-
-### Sync lighting with wallpaper colors
-
-Enable **Theme color sync** on the Keyboard tab. To update the keyboard when Noctalia regenerates its palette after a wallpaper change, add this hook to a TOML file under `~/.config/noctalia/`:
+To follow Noctalia's wallpaper-derived palette, enable **Theme color sync**. Configure a `colors_changed` hook in a TOML file under `~/.config/noctalia/`:
 
 ```toml
 [hooks]
 colors_changed = "noctalia msg plugin tintedmage/tinted-sense:theme-sync all sync"
 ```
 
-The service reads the current `primary` color and updates keyboard lighting in the background, including while the panel is closed. **Theme lightness** controls the HSL lightness from 0% to 100%; 50% is the pure hue. Neutral grays, black, and white are left unchanged. If you already have a `colors_changed` hook, preserve its existing command and add this plugin command using the hook format supported by your Noctalia version.
+The service reads the `primary` palette color and updates keyboard lighting while the panel is closed. **Theme lightness** adjusts HSL lightness from 0% to 100%; 50% is the pure hue. Neutral grays, black, and white remain unchanged. The color picker is disabled while theme sync is on. If a `colors_changed` hook is already configured, preserve its existing action and add this plugin command using the hook format supported by your Noctalia version.
 
-The sync preference, lightness, and keyboard profiles are persisted in Noctalia's plugin data directory.
+## Requirements
 
-## Plugin settings
+- Noctalia Shell supporting plugin API 43.
+- The [Linuwu Sense kernel module](https://github.com/0x7375646F/Linuwu-Sense), installed and loaded on a supported Acer Predator or Nitro laptop.
+- The Noctalia user must have permission to access the relevant sysfs attributes. The plugin does not elevate privileges or change system permissions.
+- `cat` and `sh` are used for sysfs reads and safe file writes.
+- `mv` is used to atomically replace the saved keyboard profile file.
+- `udevadm` is used for GPU name detection when available.
+- `prime-run` is the default application-launch command. It is only needed for launching apps through that default; configure another command in plugin settings if desired.
+
+## Settings
 
 Open **Settings → Plugins** and select the gear beside **Tinted Sense**.
 
@@ -87,27 +59,40 @@ Open **Settings → Plugins** and select the gear beside **Tinted Sense**.
 | GPU status command override | `string` | *(empty)* | Optional one-shot command that prints the GPU runtime status. When empty, the panel reads `power/runtime_status` for the configured PCIe address. Do not use a command that keeps running, such as `watch`. |
 | GPU PCIe address | `string` | `0000:01:00.0` | PCI address used to read runtime power status and look up the GPU name with `udevadm`. |
 | Prime-run command | `string` | `prime-run` | Command and optional arguments prepended to the application command. |
-| Show all power settings | `bool` | `false` | Show additional power controls, including battery calibration, USB charging, and turbo/OSD status when available. |
+| Show all power settings | `bool` | `false` | Show additional power controls, including battery calibration and USB charging when available. |
 
 Commands are parsed as arguments without shell expansion. Quote arguments containing spaces.
 
-## Troubleshooting
+## IPC
 
-- **Controls are missing:** confirm the Linuwu Sense module is loaded and that your model exposes the relevant sysfs attributes.
-- **A control update fails:** check the error displayed by the panel and verify the Noctalia user has the permissions configured for Linuwu Sense.
-- **GPU status or launch behavior is incorrect:** verify the GPU PCIe address, optional status command, and Prime-run command in plugin settings.
-- **Theme sync does not follow wallpaper changes:** confirm the `colors_changed` hook is configured and that the `theme-sync` service is enabled with the plugin.
+Toggle the panel:
 
-Do not run Noctalia as root to work around sysfs permissions.
+```sh
+noctalia msg panel-toggle tintedmage/tinted-sense:panel
+```
 
-## Development
+Request a keyboard theme sync from the service:
 
-- `plugin.toml` declares the plugin, entries, and user settings.
-- `panel.luau` implements the control panel.
-- `shortcut.luau` provides the Control Center shortcut.
-- `theme-sync.luau` handles theme-color synchronization and persisted keyboard settings.
-- `noctalia.d.luau` contains Noctalia API type definitions for development.
-- `translations/en.json` provides plugin-setting labels and descriptions.
-- `assets/` contains the panel screenshots used above.
+```sh
+noctalia msg plugin tintedmage/tinted-sense:theme-sync all sync
+```
 
-For Noctalia's manifest and setting conventions, see [Manifest & Settings](https://docs.noctalia.dev/noctalia/v5.0.1/plugins/development/manifest/) and the [official example plugin README](https://github.com/noctalia-dev/official-plugins/blob/main/example/README.md).
+The service is a singleton, so target it with `all`.
+
+## Notes
+
+- The plugin reads available controls from sysfs and writes supported controls as the Noctalia user. This includes `/sys/firmware/acpi/platform_profile`; detected Predator/Nitro attributes under `/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/{predator_sense,nitro_sense}/`; and keyboard lighting attributes under `/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/four_zoned_kb/`. GPU runtime status is read from `/sys/bus/pci/devices/<PCIe-address>/power/runtime_status` unless a status command override is configured. Do not run Noctalia as root to work around permissions.
+- Theme-sync preferences are saved in `noctalia.pluginDataDir()` as `keyboard-theme-sync-enabled` and `keyboard-theme-sync-lightness`. Keyboard profiles are saved as `keyboard-lighting-settings.json`; the service writes a temporary sibling file and renames it into place.
+- Battery calibration, when exposed, charges to 100%, drains to 0%, then recharges. Keep the laptop connected to AC power throughout calibration.
+- The plugin starts `cat` for the default GPU status read and `udevadm info` for GPU identification when available. It uses `sh` to write sysfs values, persist settings, and launch the app command; `mv` is used for the keyboard-profile file replacement. A configured GPU status override is run once per second while the panel is open. The app launcher defaults to `prime-run` and launches the user-provided application command.
+- The plugin makes no network requests. GPU runtime status, name detection, and Prime-run launching may be unavailable on some systems.
+
+The following summary can also be usefully adapted for the community PR description:
+
+> **System access:** Reads available Linuwu Sense and platform-profile controls from sysfs; writes the user-selected fan, power, display, and keyboard values to the corresponding sysfs attributes as the Noctalia user. Reads GPU runtime status from sysfs by default. Persists theme-sync enablement, lightness, and keyboard profiles in Noctalia's plugin data directory; profile JSON is replaced atomically using a temporary file and rename.
+>
+> **Processes:** Uses `sh` for sysfs writes, settings persistence, and detached app launching; `cat` for the default GPU runtime-status read; and `udevadm info` for GPU identification when available. The configured one-shot GPU status command runs once per second while the panel is open. App launching uses the configured launcher (default `prime-run`) and the user's app command.
+>
+> **Network:** No network requests.
+
+For Noctalia's development and publishing conventions, see [Workflow & Publishing](https://docs.noctalia.dev/noctalia/plugins/development/workflow/), [Manifest & Settings](https://docs.noctalia.dev/noctalia/plugins/development/manifest/), and the [community plugin contribution guide](https://github.com/noctalia-dev/community-plugins#readme).
